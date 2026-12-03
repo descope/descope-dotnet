@@ -1,6 +1,9 @@
 using Descope.Test.Helpers;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using Microsoft.Kiota.Abstractions;
 using System.Net;
+using System.Security.Cryptography;
 using Xunit;
 using Moq;
 using Moq.Protected;
@@ -390,6 +393,84 @@ public class TokenActionsTests
         Assert.Null(exception);
     }
 
+    [Fact]
+    public async Task ValidateSession_SessionTokens_ShouldBeAccepted()
+    {
+        var client = CreateClientWithSigningKey(out var rsa);
+
+        var token = await client.Auth.ValidateSessionAsync(SignJwt(rsa, new() { ["drn"] = "DS" }));
+        Assert.Equal("user123", token.Subject);
+
+        token = await client.Auth.ValidateSessionAsync(SignJwt(rsa, new() { ["token_type"] = "access_token" }));
+        Assert.Equal("user123", token.Subject);
+    }
+
+    [Fact]
+    public async Task ValidateSession_NonSessionTokens_ShouldBeRejected()
+    {
+        var client = CreateClientWithSigningKey(out var rsa);
+
+        async Task AssertRejected(Dictionary<string, object> claims)
+        {
+            var ex = await Assert.ThrowsAsync<DescopeException>(() => client.Auth.ValidateSessionAsync(SignJwt(rsa, claims)));
+            Assert.Equal("Token is not a session token", ex.Message);
+        }
+
+        await AssertRejected(new() { ["drn"] = "DSR" });
+        await AssertRejected(new() { ["token_type"] = "refresh_token" });
+        await AssertRejected(new() { ["token_type"] = "id_token" });
+        await AssertRejected(new() { ["dkd"] = "device-key", ["dtd"] = "device", ["dfp"] = "device-hash" });
+        await AssertRejected(new());
+    }
+
+    [Fact]
+    public async Task ValidateAndRefreshSession_WithRefreshTokenAsSession_ShouldNotAcceptIt()
+    {
+        var client = CreateClientWithSigningKey(out var rsa);
+
+        // The refresh token is rejected as a session, so the call falls through to the (empty) refresh path
+        var ex = await Assert.ThrowsAsync<DescopeException>(() =>
+            client.Auth.ValidateAndRefreshSession(SignJwt(rsa, new() { ["drn"] = "DSR" }), ""));
+        Assert.Equal("Cannot refresh session with empty refresh JWT", ex.Message);
+    }
+
     #endregion
 
+    private static IDescopeClient CreateClientWithSigningKey(out RSA rsa)
+    {
+        var key = RSA.Create(2048);
+        rsa = key;
+        var mockHttpHandler = new Mock<HttpMessageHandler>();
+        mockHttpHandler
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>()
+            )
+            .ReturnsAsync(() =>
+            {
+                var p = key.ExportParameters(false);
+                var json = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    keys = new[]
+                    {
+                        new { alg = "RS256", e = Base64UrlEncoder.Encode(p.Exponent), kid = "test-key", kty = "RSA", n = Base64UrlEncoder.Encode(p.Modulus), use = "sig" }
+                    }
+                });
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) };
+            });
+        return TestDescopeClientFactory.CreateWithHttpClient(new HttpClient(mockHttpHandler.Object));
+    }
+
+    private static string SignJwt(RSA rsa, Dictionary<string, object> claims)
+    {
+        claims["sub"] = "user123";
+        return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Claims = claims,
+            Expires = DateTime.UtcNow.AddHours(1),
+            SigningCredentials = new SigningCredentials(new RsaSecurityKey(rsa) { KeyId = "test-key" }, SecurityAlgorithms.RsaSha256)
+        });
+    }
 }
