@@ -227,7 +227,7 @@ internal class JwtValidator
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "Skipping unparseable public key");
+            _logger?.LogWarning(ex, "Skipping unparseable public key {Kid}", key.Kid);
             return null;
         }
     }
@@ -267,7 +267,7 @@ internal class JwtValidator
         [JsonPropertyName("y")]
         public string Y { get; set; } = string.Empty;
 
-        public SecurityKey? ToSecurityKey() => Kty switch
+        public SecurityKey ToSecurityKey() => Kty switch
         {
             "RSA" => BuildRsaKey(),
             "EC" => BuildEcKey(),

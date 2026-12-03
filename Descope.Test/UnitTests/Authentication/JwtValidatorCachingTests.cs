@@ -403,6 +403,9 @@ public class JwtValidatorCachingTests
             });
         }
 
+        public System.Text.Json.JsonElement Jwk() =>
+            System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(JwksJson()).GetProperty("keys")[0];
+
         public string Sign() => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Expires = DateTime.UtcNow.AddHours(1),
@@ -612,6 +615,7 @@ public class JwtValidatorCachingTests
     [Theory]
     [InlineData("{\"keys\":[]}")]
     [InlineData("{}")]
+    [InlineData("{\"keys\":[{\"kid\":\"okp-key\",\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"AAAA\"}]}")]
     public async Task ValidateToken_RefreshWithoutKeys_KeepsCachedKeysAndLimitsRetries(string body)
     {
         var signer = new TestSigner("key");
@@ -734,30 +738,34 @@ public class JwtValidatorCachingTests
         var curve = curveName == "P-256" ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384;
         using var ecdsa = ECDsa.Create(curve);
         var h = new Harness(rsaSigner);
-        var rsaJwk = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(rsaSigner.JwksJson()).GetProperty("keys")[0];
-        h.Body = System.Text.Json.JsonSerializer.Serialize(new { keys = new object[] { rsaJwk, EcJwk(ecdsa, "ec-key", curveName) } });
+        h.Body = System.Text.Json.JsonSerializer.Serialize(new { keys = new object[] { rsaSigner.Jwk(), EcJwk(ecdsa, "ec-key", curveName) } });
 
         await h.Validator.ValidateToken(rsaSigner.Sign());
         await h.Validator.ValidateToken(SignEc(ecdsa, "ec-key", algorithm));
         Assert.Equal(1, h.Fetches);
+
+        using var otherEcdsa = ECDsa.Create(curve);
+        await Assert.ThrowsAsync<DescopeException>(() => h.Validator.ValidateToken(SignEc(otherEcdsa, "ec-key", algorithm)));
+        await Assert.ThrowsAsync<DescopeException>(() => h.Validator.ValidateToken(new TestSigner("ec-key").Sign()));
     }
 
     [Fact]
     public async Task ValidateToken_UnknownKeyType_IsSkippedAndRsaStillValidates()
     {
         var rsaSigner = new TestSigner("rsa-key");
-        var h = new Harness(rsaSigner);
-        var rsaJwk = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(rsaSigner.JwksJson()).GetProperty("keys")[0];
+        var logger = new CapturingLogger();
+        var h = new Harness(rsaSigner, logger);
         h.Body = System.Text.Json.JsonSerializer.Serialize(new
         {
             keys = new object[]
             {
                 new { kid = "okp-key", kty = "OKP", crv = "Ed25519", x = "AAAA" },
                 new { kid = "bad-ec-key", kty = "EC", crv = "P-999", x = "AAAA", y = "AAAA" },
-                rsaJwk
+                rsaSigner.Jwk()
             }
         });
 
         await h.Validator.ValidateToken(rsaSigner.Sign());
+        Assert.Equal(2, logger.Entries.Count(entry => entry.Level == LogLevel.Warning && entry.Error is DescopeException));
     }
 }
