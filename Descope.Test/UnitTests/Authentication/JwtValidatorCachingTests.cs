@@ -750,7 +750,7 @@ public class JwtValidatorCachingTests
     }
 
     [Fact]
-    public async Task ValidateToken_UnknownKeyType_IsSkippedAndRsaStillValidates()
+    public async Task ValidateToken_UnusableKeys_AreSkippedAndRsaStillValidates()
     {
         var rsaSigner = new TestSigner("rsa-key");
         var logger = new CapturingLogger();
