@@ -271,7 +271,7 @@ internal class JwtValidator
         {
             "RSA" => BuildRsaKey(),
             "EC" => BuildEcKey(),
-            _ => null,
+            _ => throw new DescopeException($"Unsupported key type {Kty}"),
         };
 
         private SecurityKey BuildRsaKey()
