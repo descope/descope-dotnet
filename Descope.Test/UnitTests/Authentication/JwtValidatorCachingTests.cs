@@ -415,11 +415,11 @@ public class JwtValidatorCachingTests
 
     private sealed class CapturingLogger : ILogger
     {
-        public ConcurrentQueue<(LogLevel Level, Exception? Error)> Entries { get; } = new();
+        public ConcurrentQueue<(LogLevel Level, Exception? Error, string Message)> Entries { get; } = new();
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            Entries.Enqueue((logLevel, exception));
+            Entries.Enqueue((logLevel, exception, formatter(state, exception)));
     }
 
     /// <summary>A validator wired to a stubbed keys endpoint and a controllable clock.</summary>
@@ -761,11 +761,16 @@ public class JwtValidatorCachingTests
             {
                 new { kid = "okp-key", kty = "OKP", crv = "Ed25519", x = "AAAA" },
                 new { kid = "bad-ec-key", kty = "EC", crv = "P-999", x = "AAAA", y = "AAAA" },
+                new { kid = "bad-point-key", kty = "EC", crv = "P-256", x = "AAAA", y = "AAAA" },
                 rsaSigner.Jwk()
             }
         });
 
         await h.Validator.ValidateToken(rsaSigner.Sign());
-        Assert.Equal(2, logger.Entries.Count(entry => entry.Level == LogLevel.Warning && entry.Error is DescopeException));
+        var warnings = logger.Entries.Where(entry => entry.Level == LogLevel.Warning).ToList();
+        Assert.Equal(3, warnings.Count);
+        Assert.Contains(warnings, warning => warning.Message.Contains("okp-key"));
+        Assert.Contains(warnings, warning => warning.Message.Contains("bad-ec-key"));
+        Assert.Contains(warnings, warning => warning.Message.Contains("bad-point-key"));
     }
 }

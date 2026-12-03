@@ -227,7 +227,7 @@ internal class JwtValidator
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "Skipping unparseable public key {Kid}", key.Kid);
+            _logger?.LogWarning(ex, "Skipping unusable public key {Kid}", key.Kid);
             return null;
         }
     }
