@@ -172,16 +172,21 @@ internal class JwtValidator
 
             foreach (var key in keyResponse.Keys)
             {
-                var rsa = RSA.Create();
-                rsa.ImportParameters(key.ToRsaParameters());
+                var securityKey = TryBuildSecurityKey(key);
+                if (securityKey == null)
+                {
+                    continue;
+                }
 
                 newKeys.AddOrUpdate(
                     key.Kid,
-                    _ => new List<SecurityKey> { new RsaSecurityKey(rsa) },
-                    (_, existingKeys) =>
-                    {
-                        return existingKeys.Concat(new[] { new RsaSecurityKey(rsa) }).ToList();
-                    });
+                    _ => new List<SecurityKey> { securityKey },
+                    (_, existingKeys) => existingKeys.Concat(new[] { securityKey }).ToList());
+            }
+
+            if (newKeys.IsEmpty)
+            {
+                throw new DescopeException("Key response contains no usable keys");
             }
 
             // Atomically swap in the new keys — in-flight validations continue
@@ -214,6 +219,19 @@ internal class JwtValidator
         }
     }
 
+    private SecurityKey? TryBuildSecurityKey(JwtKey key)
+    {
+        try
+        {
+            return key.ToSecurityKey();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Skipping unparseable public key");
+            return null;
+        }
+    }
+
     internal class JwtKeyResponse
     {
         [JsonPropertyName("keys")]
@@ -239,6 +257,46 @@ internal class JwtValidator
 
         [JsonPropertyName("use")]
         public string Use { get; set; } = string.Empty;
+
+        [JsonPropertyName("crv")]
+        public string Crv { get; set; } = string.Empty;
+
+        [JsonPropertyName("x")]
+        public string X { get; set; } = string.Empty;
+
+        [JsonPropertyName("y")]
+        public string Y { get; set; } = string.Empty;
+
+        public SecurityKey? ToSecurityKey() => Kty switch
+        {
+            "RSA" => BuildRsaKey(),
+            "EC" => BuildEcKey(),
+            _ => null,
+        };
+
+        private SecurityKey BuildRsaKey()
+        {
+            var rsa = RSA.Create();
+            rsa.ImportParameters(ToRsaParameters());
+            return new RsaSecurityKey(rsa);
+        }
+
+        private SecurityKey BuildEcKey()
+        {
+            var curve = Crv switch
+            {
+                "P-256" => ECCurve.NamedCurves.nistP256,
+                "P-384" => ECCurve.NamedCurves.nistP384,
+                "P-521" => ECCurve.NamedCurves.nistP521,
+                _ => throw new DescopeException($"Unsupported EC curve {Crv}"),
+            };
+            var ecdsa = ECDsa.Create(new ECParameters
+            {
+                Curve = curve,
+                Q = new ECPoint { X = Base64UrlEncoder.DecodeBytes(X), Y = Base64UrlEncoder.DecodeBytes(Y) },
+            });
+            return new ECDsaSecurityKey(ecdsa);
+        }
 
         public RSAParameters ToRsaParameters()
         {

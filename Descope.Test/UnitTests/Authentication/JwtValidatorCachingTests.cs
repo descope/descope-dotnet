@@ -711,4 +711,53 @@ public class JwtValidatorCachingTests
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.NotNull(entry.Error);
     }
+
+    private static object EcJwk(ECDsa ecdsa, string kid, string crv)
+    {
+        var p = ecdsa.ExportParameters(false);
+        return new { kid, kty = "EC", crv, x = Base64UrlEncoder.Encode(p.Q.X), y = Base64UrlEncoder.Encode(p.Q.Y), use = "sig" };
+    }
+
+    private static string SignEc(ECDsa ecdsa, string kid, string algorithm) =>
+        new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Expires = DateTime.UtcNow.AddHours(1),
+            SigningCredentials = new SigningCredentials(new ECDsaSecurityKey(ecdsa) { KeyId = kid }, algorithm)
+        });
+
+    [Theory]
+    [InlineData("P-256", SecurityAlgorithms.EcdsaSha256)]
+    [InlineData("P-384", SecurityAlgorithms.EcdsaSha384)]
+    public async Task ValidateToken_MixedRsaAndEcKeys_ValidatesRsaAndEcTokens(string curveName, string algorithm)
+    {
+        var rsaSigner = new TestSigner("rsa-key");
+        var curve = curveName == "P-256" ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384;
+        using var ecdsa = ECDsa.Create(curve);
+        var h = new Harness(rsaSigner);
+        var rsaJwk = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(rsaSigner.JwksJson()).GetProperty("keys")[0];
+        h.Body = System.Text.Json.JsonSerializer.Serialize(new { keys = new object[] { rsaJwk, EcJwk(ecdsa, "ec-key", curveName) } });
+
+        await h.Validator.ValidateToken(rsaSigner.Sign());
+        await h.Validator.ValidateToken(SignEc(ecdsa, "ec-key", algorithm));
+        Assert.Equal(1, h.Fetches);
+    }
+
+    [Fact]
+    public async Task ValidateToken_UnknownKeyType_IsSkippedAndRsaStillValidates()
+    {
+        var rsaSigner = new TestSigner("rsa-key");
+        var h = new Harness(rsaSigner);
+        var rsaJwk = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(rsaSigner.JwksJson()).GetProperty("keys")[0];
+        h.Body = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            keys = new object[]
+            {
+                new { kid = "okp-key", kty = "OKP", crv = "Ed25519", x = "AAAA" },
+                new { kid = "bad-ec-key", kty = "EC", crv = "P-999", x = "AAAA", y = "AAAA" },
+                rsaJwk
+            }
+        });
+
+        await h.Validator.ValidateToken(rsaSigner.Sign());
+    }
 }
