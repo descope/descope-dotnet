@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.0](https://github.com/descope/descope-dotnet/compare/Descope-v1.12.0...Descope-v1.13.0) (2026-12-05)
+
+
+### Features
+
+* **auth:** verify ML-DSA-44 session tokens ([#274](https://github.com/descope/descope-dotnet/issues/274)) ([ebbcb2a](https://github.com/descope/descope-dotnet/commit/ebbcb2af09d94e9413e83e994cfa470638a9be98))
+
 ## [1.12.0](https://github.com/descope/descope-dotnet/compare/Descope-v1.11.1...Descope-v1.12.0) (2026-12-03)
 
 
