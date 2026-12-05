@@ -52,7 +52,7 @@ public class DescopeClientOptions
     public bool IsUnsafe { get; set; } = false;
 
     /// <summary>
-    /// How long the public signing keys (JWKS) fetched from <c>/v2/keys/{projectId}</c>
+    /// How long the public signing keys (JWKS) fetched from <c>/v3/keys/{projectId}</c> (or <c>/v2/keys/{projectId}</c>)
     /// are cached before the next session validation triggers a refresh.
     /// Increasing this reduces the number of key-fetch requests for high-traffic services.
     /// Default: 5 minutes.

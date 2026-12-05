@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using System.Collections.Concurrent;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -15,7 +16,8 @@ namespace Descope;
 internal class JwtValidator
 {
     private readonly JsonWebTokenHandler _jsonWebTokenHandler = new();
-    private ConcurrentDictionary<string, List<SecurityKey>> _securityKeys = new();
+    private ConcurrentDictionary<string, List<(string Alg, SecurityKey Key)>> _securityKeys = new();
+    private volatile bool _holdsMLDsaKey;
     private readonly string _projectId;
     private readonly HttpClient _httpClient;
     private readonly string _baseUrl;
@@ -39,6 +41,12 @@ internal class JwtValidator
         _timeProvider = timeProvider ?? (() => DateTimeOffset.UtcNow);
         _logger = logger;
     }
+
+    /// <summary>
+    /// Whether the cached key set holds an ML-DSA-44 key. While it does, requests announce
+    /// protocol version 2 so Descope may issue ML-DSA-44 session tokens.
+    /// </summary>
+    public bool HoldsMLDsaKey => _holdsMLDsaKey;
 
     /// <summary>
     /// Validates a JWT token locally using cached public keys.
@@ -91,11 +99,14 @@ internal class JwtValidator
     {
         ValidateIssuer = false,
         ValidateAudience = false,
+        // Only a key whose JWK alg matches the token's alg verifies it, so a token cannot pick
+        // a different algorithm (for example HS256 keyed with the public key bytes, or none)
         IssuerSigningKeyResolver = (token, securityToken, kid, validationParameters) =>
         {
             if (kid != null && KeysWithinMaxAge() && _securityKeys.TryGetValue(kid, out var keys))
             {
-                return keys;
+                var alg = (securityToken as JsonWebToken)?.Alg;
+                return keys.Where(k => k.Alg == alg).Select(k => k.Key).ToList();
             }
             return new List<SecurityKey>();
         },
@@ -155,22 +166,22 @@ internal class JwtValidator
             _lastKeyFetchAttemptTicks = now;
             _lastKeyFetchFailed = true;
 
-            var url = $"{_baseUrl.TrimEnd('/')}/v2/keys/{_projectId}";
-            var response = await _httpClient.GetAsync(url);
-            response.EnsureSuccessStatusCode();
+            var keys = await FetchKeySet("v3");
+            if (keys == null)
+            {
+                _logger?.LogDebug("Public keys not served on v3, falling back to v2");
+                keys = await FetchKeySet("v2") ?? throw new DescopeException("Key response is not a key set");
+            }
 
-            var content = await response.Content.ReadAsStringAsync();
-            var keyResponse = JsonSerializer.Deserialize<JwtKeyResponse>(content);
-
-            if (keyResponse?.Keys == null || keyResponse.Keys.Count == 0)
+            if (keys.Count == 0)
             {
                 throw new DescopeException("Key response contains no keys");
             }
 
             // Build new key map atomically to avoid racing with in-flight validations
-            var newKeys = new ConcurrentDictionary<string, List<SecurityKey>>();
+            var newKeys = new ConcurrentDictionary<string, List<(string Alg, SecurityKey Key)>>();
 
-            foreach (var key in keyResponse.Keys)
+            foreach (var key in keys)
             {
                 var securityKey = TryBuildSecurityKey(key);
                 if (securityKey == null)
@@ -178,10 +189,11 @@ internal class JwtValidator
                     continue;
                 }
 
+                var entry = (key.Alg, securityKey);
                 newKeys.AddOrUpdate(
                     key.Kid,
-                    _ => new List<SecurityKey> { securityKey },
-                    (_, existingKeys) => existingKeys.Concat(new[] { securityKey }).ToList());
+                    _ => new List<(string Alg, SecurityKey Key)> { entry },
+                    (_, existingKeys) => existingKeys.Concat(new[] { entry }).ToList());
             }
 
             if (newKeys.IsEmpty)
@@ -192,6 +204,7 @@ internal class JwtValidator
             // Atomically swap in the new keys — in-flight validations continue
             // using the old dictionary reference until they complete
             Interlocked.Exchange(ref _securityKeys, newKeys);
+            _holdsMLDsaKey = newKeys.Values.Any(list => list.Any(k => k.Key is MLDsa44SecurityKey));
 
             // Update last fetch time AFTER successful fetch
             Interlocked.Exchange(ref _lastKeyFetchTicks, _timeProvider().Ticks);
@@ -219,6 +232,40 @@ internal class JwtValidator
         }
     }
 
+    /// <summary>
+    /// Fetches the key set from the given keys route. Returns null when the route does not serve
+    /// a key set: HTTP 404, or a successful response whose body is not a key set (for example
+    /// an HTML page from an edge that does not know the route).
+    /// </summary>
+    private async Task<List<JwtKey>?> FetchKeySet(string version)
+    {
+        var url = $"{_baseUrl.TrimEnd('/')}/{version}/keys/{_projectId}";
+        HttpResponseMessage response;
+        try
+        {
+            response = await _httpClient.GetAsync(url);
+        }
+        catch (DescopeException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        response.EnsureSuccessStatusCode();
+
+        var content = await response.Content.ReadAsStringAsync();
+        try
+        {
+            return JsonSerializer.Deserialize<JwtKeyResponse>(content)?.Keys;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private SecurityKey? TryBuildSecurityKey(JwtKey key)
     {
         try
@@ -235,7 +282,7 @@ internal class JwtValidator
     internal class JwtKeyResponse
     {
         [JsonPropertyName("keys")]
-        public List<JwtKey> Keys { get; set; } = new();
+        public List<JwtKey>? Keys { get; set; }
     }
 
     internal class JwtKey
@@ -267,10 +314,14 @@ internal class JwtValidator
         [JsonPropertyName("y")]
         public string Y { get; set; } = string.Empty;
 
+        [JsonPropertyName("pub")]
+        public string Pub { get; set; } = string.Empty;
+
         public SecurityKey ToSecurityKey() => Kty switch
         {
             "RSA" => BuildRsaKey(),
             "EC" => BuildEcKey(),
+            "AKP" when Alg == MLDsa44SecurityKey.Algorithm => new MLDsa44SecurityKey(Base64UrlEncoder.DecodeBytes(Pub)),
             _ => throw new DescopeException($"Unsupported key type {Kty}"),
         };
 

@@ -53,6 +53,7 @@ public class DescopeClient : IDescopeClient
     {
         private readonly DescopeAuthKiotaClient _authKiotaClient;
         private readonly TokenActions _tokenActions;
+        private readonly JwtValidator _jwtValidator;
 
         internal DescopeAuthClient(
             DescopeAuthKiotaClient authKiotaClient,
@@ -63,9 +64,12 @@ public class DescopeClient : IDescopeClient
             ILogger? logger = null)
         {
             _authKiotaClient = authKiotaClient;
-            var jwtValidator = new JwtValidator(projectId, baseUrl, fetchKeysHttpClient, jwksCacheDuration, logger: logger);
-            _tokenActions = new TokenActions(jwtValidator, authKiotaClient.V1.Auth);
+            _jwtValidator = new JwtValidator(projectId, baseUrl, fetchKeysHttpClient, jwksCacheDuration, logger: logger);
+            _tokenActions = new TokenActions(_jwtValidator, authKiotaClient.V1.Auth);
         }
+
+        /// <summary>Whether the cached public keys hold an ML-DSA-44 key.</summary>
+        internal bool HoldsMLDsaKey => _jwtValidator.HoldsMLDsaKey;
 
         public Auth.V1.Auth.AuthRequestBuilder V1 => _authKiotaClient.V1.Auth;
 

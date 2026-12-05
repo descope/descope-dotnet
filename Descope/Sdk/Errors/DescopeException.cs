@@ -9,6 +9,9 @@ public class DescopeException : ApplicationException
     public string? ErrorDescription { get; set; }
     public string? ErrorMessage { get; set; }
 
+    /// <summary>The HTTP status of the failed response, when the error came from one.</summary>
+    internal System.Net.HttpStatusCode? StatusCode { get; set; }
+
     public DescopeException(string msg) : base(msg) { }
 
     public DescopeException(string? msg, Exception? ex) : base(msg, ex) { }

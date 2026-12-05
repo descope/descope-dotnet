@@ -106,7 +106,13 @@ public static class DescopeServiceCollectionExtensions
 
             // Create the wrapper client with internal Kiota clients
             var logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Descope");
-            return new DescopeClient(mgmtClient, authClient, options.ProjectId, options.BaseUrl!, fetchKeysHttpClient, options.JwksCacheDuration, logger);
+            var client = new DescopeClient(mgmtClient, authClient, options.ProjectId, options.BaseUrl!, fetchKeysHttpClient, options.JwksCacheDuration, logger);
+
+            // Announce protocol version 2 while the cached public keys hold an ML-DSA-44 key
+            Func<bool> holdsMLDsaKey = () => client.Auth.HoldsMLDsaKey;
+            mgmtAuthProvider.SendProtocolVersion = holdsMLDsaKey;
+            authAuthProvider.SendProtocolVersion = holdsMLDsaKey;
+            return client;
         });
 
         return services;

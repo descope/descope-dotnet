@@ -230,26 +230,74 @@ public class DescopeServiceCollectionExtensionsTests
         Assert.Equal(1, keysFetchCount);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AddDescopeClient_SendsProtocolVersionOnlyWhileAnMLDsaKeyIsCached(bool servesMLDsaKey)
+    {
+        var keys = new List<object> { CountingJwksHandler.RsaJwk };
+        if (servesMLDsaKey)
+        {
+            keys.Add(new Helpers.MLDsaTestSigner("mldsa-key").Jwk());
+        }
+        var jwks = System.Text.Json.JsonSerializer.Serialize(new { keys });
+        var sent = new System.Collections.Concurrent.ConcurrentQueue<string?>();
+        var services = new ServiceCollection();
+        services.AddDescopeClient(new DescopeClientOptions
+        {
+            ProjectId = "test_project_id",
+            ManagementKey = "test_management_key",
+            BaseUrl = "https://api.descope.com"
+        });
+        services.AddHttpClient("DescopeClient")
+            .ConfigurePrimaryHttpMessageHandler(() => new CountingJwksHandler(() => { }, jwks, sent));
+        var client = services.BuildServiceProvider().GetRequiredService<IDescopeClient>();
+
+        // No keys cached yet
+        await client.Mgmt.V1.Tenant.All.GetAsync();
+
+        try { await client.Auth.ValidateSessionAsync(TestJwt); } catch (DescopeException) { }
+        await client.Mgmt.V1.Tenant.All.GetAsync();
+        await client.Auth.V1.Me.GetWithJwtAsync("refresh-jwt");
+
+        var expected = servesMLDsaKey ? "2" : null;
+        Assert.Equal(new[] { null, expected, expected }, sent);
+    }
+
     // Primary handler stub: counts calls to the keys endpoint and returns a static JWKS payload.
+    // Other requests get an empty object, and their protocol version header is recorded.
     private sealed class CountingJwksHandler : HttpMessageHandler
     {
         // Valid RSA modulus (base64url) so key import in JwtValidator.FetchKeys succeeds.
         private const string KeyModulus = "xGOr-H7A-PWc8GG8-lJg_7Jc9J8sB1pP8tTlv3PcQzD9Kc4z_1S_h9LHPh-6fYtZ7X8_1TZY8VkBL1Rh-4tD_Y9J1tK5_5FZz4E0O8Y4y9t3y0_5sZ4E8z3t_4K9y1t5z4K1y3t8z2E4y9t5z4E1y3t8z2K4y9t5z4K1y3t8z2E4y9t5z4E1y3t8z2K4y9t";
 
-        private readonly Action _onKeysFetch;
+        public static readonly object RsaJwk = new { alg = "RS256", e = "AQAB", kid = "test-key", kty = "RSA", use = "sig", n = KeyModulus };
 
-        public CountingJwksHandler(Action onKeysFetch) => _onKeysFetch = onKeysFetch;
+        private readonly Action _onKeysFetch;
+        private readonly string _jwks;
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string?>? _protocolVersions;
+
+        public CountingJwksHandler(Action onKeysFetch, string? jwks = null, System.Collections.Concurrent.ConcurrentQueue<string?>? protocolVersions = null)
+        {
+            _onKeysFetch = onKeysFetch;
+            _jwks = jwks ?? System.Text.Json.JsonSerializer.Serialize(new { keys = new[] { RsaJwk } });
+            _protocolVersions = protocolVersions;
+        }
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.RequestUri!.AbsolutePath.Contains("/v2/keys/"))
+            var json = "{}";
+            if (request.RequestUri!.AbsolutePath.Contains("/keys/"))
             {
                 _onKeysFetch();
+                json = _jwks;
+            }
+            else
+            {
+                _protocolVersions?.Enqueue(request.Headers.TryGetValues("x-descope-protocol-version", out var values) ? string.Join(",", values) : null);
             }
 
-            var json = "{\"keys\":[{\"alg\":\"RS256\",\"e\":\"AQAB\",\"kid\":\"test-key\",\"kty\":\"RSA\",\"use\":\"sig\",\"n\":\""
-                + KeyModulus + "\"}]}";
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(json, Encoding.UTF8, "application/json")
