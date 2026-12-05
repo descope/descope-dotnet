@@ -117,7 +117,7 @@ internal class DescopeErrorResponseHandler : DelegatingHandler
         // If we successfully parsed error details, throw a DescopeException with them
         if (errorDetails != null && !string.IsNullOrEmpty(errorDetails.ErrorCode))
         {
-            throw new DescopeException(errorDetails);
+            throw new DescopeException(errorDetails) { StatusCode = response.StatusCode };
         }
 
         // Otherwise, throw a generic DescopeException with the HTTP status information
@@ -127,6 +127,6 @@ internal class DescopeErrorResponseHandler : DelegatingHandler
             errorMessage: $"HTTP {(int)response.StatusCode}"
         );
 
-        throw new DescopeException(genericError);
+        throw new DescopeException(genericError) { StatusCode = response.StatusCode };
     }
 }

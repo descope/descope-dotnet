@@ -411,6 +411,13 @@ public class JwtValidatorCachingTests
             Expires = DateTime.UtcNow.AddHours(1),
             SigningCredentials = new SigningCredentials(new RsaSecurityKey(_rsa) { KeyId = Kid }, SecurityAlgorithms.RsaSha256)
         });
+
+        // HS256 keyed with the bytes of this signer's RSA public key (algorithm confusion)
+        public string SignHs256WithPublicKey() => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Expires = DateTime.UtcNow.AddHours(1),
+            SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(_rsa.ExportSubjectPublicKeyInfo()) { KeyId = Kid }, SecurityAlgorithms.HmacSha256)
+        });
     }
 
     private sealed class CapturingLogger : ILogger
@@ -430,16 +437,26 @@ public class JwtValidatorCachingTests
         public HttpStatusCode Status = HttpStatusCode.OK;
         public string Body = "";
         public ManualResetEventSlim? Gate;
+        public ConcurrentQueue<string> Paths { get; } = new();
+        // Response for the v3 route, when it should differ from the v2 one
+        public Func<HttpResponseMessage>? V3;
         public JwtValidator Validator { get; }
 
         public Harness(TestSigner served, ILogger? logger = null)
         {
             Body = served.JwksJson();
-            var handler = CreateMockHttpHandler((_, _) =>
+            var handler = CreateMockHttpHandler((request, _) =>
             {
-                Interlocked.Increment(ref Fetches);
+                var path = request.RequestUri!.AbsolutePath;
+                Paths.Enqueue(path);
+                var isV3 = path.StartsWith("/v3/keys/");
+                // Fetches counts key fetches: each starts on v3, and a v2 fallback is part of it
+                if (isV3)
+                {
+                    Interlocked.Increment(ref Fetches);
+                }
                 Gate?.Wait();
-                return new HttpResponseMessage(Status) { Content = new StringContent(Body) };
+                return isV3 && V3 != null ? V3() : new HttpResponseMessage(Status) { Content = new StringContent(Body) };
             });
             Validator = new JwtValidator("test_project_id", "https://api.descope.com", new HttpClient(handler.Object), timeProvider: () => Now, logger: logger);
         }
@@ -711,15 +728,16 @@ public class JwtValidatorCachingTests
         h.Now = h.Now.AddMinutes(6);
         await h.Validator.ValidateToken(signer.Sign());
 
-        var entry = Assert.Single(logger.Entries);
+        // "{}" is not a key set, so the fetch also falls back to v2 (logged at debug level)
+        var entry = Assert.Single(logger.Entries, e => e.Level >= LogLevel.Information);
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.NotNull(entry.Error);
     }
 
-    private static object EcJwk(ECDsa ecdsa, string kid, string crv)
+    private static object EcJwk(ECDsa ecdsa, string kid, string crv, string alg)
     {
         var p = ecdsa.ExportParameters(false);
-        return new { kid, kty = "EC", crv, x = Base64UrlEncoder.Encode(p.Q.X), y = Base64UrlEncoder.Encode(p.Q.Y), use = "sig" };
+        return new { alg, kid, kty = "EC", crv, x = Base64UrlEncoder.Encode(p.Q.X), y = Base64UrlEncoder.Encode(p.Q.Y), use = "sig" };
     }
 
     private static string SignEc(ECDsa ecdsa, string kid, string algorithm) =>
@@ -738,7 +756,7 @@ public class JwtValidatorCachingTests
         var curve = curveName == "P-256" ? ECCurve.NamedCurves.nistP256 : ECCurve.NamedCurves.nistP384;
         using var ecdsa = ECDsa.Create(curve);
         var h = new Harness(rsaSigner);
-        h.Body = System.Text.Json.JsonSerializer.Serialize(new { keys = new object[] { rsaSigner.Jwk(), EcJwk(ecdsa, "ec-key", curveName) } });
+        h.Body = System.Text.Json.JsonSerializer.Serialize(new { keys = new object[] { rsaSigner.Jwk(), EcJwk(ecdsa, "ec-key", curveName, algorithm) } });
 
         await h.Validator.ValidateToken(rsaSigner.Sign());
         await h.Validator.ValidateToken(SignEc(ecdsa, "ec-key", algorithm));
@@ -762,15 +780,151 @@ public class JwtValidatorCachingTests
                 new { kid = "okp-key", kty = "OKP", crv = "Ed25519", x = "AAAA" },
                 new { kid = "bad-ec-key", kty = "EC", crv = "P-999", x = "AAAA", y = "AAAA" },
                 new { kid = "bad-point-key", kty = "EC", crv = "P-256", x = "AAAA", y = "AAAA" },
+                new { kid = "mldsa65-key", kty = "AKP", alg = "ML-DSA-65", pub = "AAAA" },
+                new { kid = "bad-mldsa-key", kty = "AKP", alg = "ML-DSA-44", pub = "AAAA" },
                 rsaSigner.Jwk()
             }
         });
 
         await h.Validator.ValidateToken(rsaSigner.Sign());
         var warnings = logger.Entries.Where(entry => entry.Level == LogLevel.Warning).ToList();
-        Assert.Equal(3, warnings.Count);
+        Assert.Equal(5, warnings.Count);
         Assert.Contains(warnings, warning => warning.Message.Contains("okp-key"));
         Assert.Contains(warnings, warning => warning.Message.Contains("bad-ec-key"));
         Assert.Contains(warnings, warning => warning.Message.Contains("bad-point-key"));
+        Assert.Contains(warnings, warning => warning.Message.Contains("mldsa65-key"));
+        Assert.Contains(warnings, warning => warning.Message.Contains("bad-mldsa-key"));
+        Assert.False(h.Validator.HoldsMLDsaKey);
+    }
+
+    private static string Jwks(params object[] keys) => System.Text.Json.JsonSerializer.Serialize(new { keys });
+
+    [Fact]
+    public async Task ValidateToken_MLDsa44Token_Verifies()
+    {
+        var rsaSigner = new TestSigner("rsa-key");
+        var mldsa = new MLDsaTestSigner("mldsa-key");
+        var h = new Harness(rsaSigner) { Body = Jwks(rsaSigner.Jwk(), mldsa.Jwk()) };
+
+        var token = await h.Validator.ValidateToken(mldsa.Sign());
+        Assert.Equal("user", token.Subject);
+        await h.Validator.ValidateToken(rsaSigner.Sign());
+        Assert.True(h.Validator.HoldsMLDsaKey);
+
+        // Signed by another ML-DSA-44 key under the same kid
+        await Assert.ThrowsAsync<DescopeException>(() => h.Validator.ValidateToken(new MLDsaTestSigner("mldsa-key").Sign()));
+        // Tampered payload
+        var parts = mldsa.Sign().Split('.');
+        parts[1] = Base64UrlEncoder.Encode("{\"sub\":\"admin\",\"exp\":2147483647}");
+        await Assert.ThrowsAsync<DescopeException>(() => h.Validator.ValidateToken(string.Join(".", parts)));
+        Assert.Equal(1, h.Fetches);
+    }
+
+    [Fact]
+    public async Task ValidateToken_AlgDifferentFromKeyAlg_IsRejected()
+    {
+        var rsaSigner = new TestSigner("rsa-key");
+        var mldsa = new MLDsaTestSigner("mldsa-key");
+        var h = new Harness(rsaSigner) { Body = Jwks(rsaSigner.Jwk(), mldsa.Jwk()) };
+        await h.Validator.ValidateToken(rsaSigner.Sign());
+
+        // RS256 token naming the ML-DSA key, and an ML-DSA token naming the RSA key
+        await Assert.ThrowsAsync<DescopeException>(() => h.Validator.ValidateToken(new TestSigner("mldsa-key").Sign()));
+        await Assert.ThrowsAsync<DescopeException>(() => h.Validator.ValidateToken(mldsa.Sign("rsa-key")));
+        // HS256 keyed with the RSA public key bytes
+        await Assert.ThrowsAsync<DescopeException>(() => h.Validator.ValidateToken(rsaSigner.SignHs256WithPublicKey()));
+        // Unsigned token
+        var unsigned = Base64UrlEncoder.Encode("{\"alg\":\"none\",\"kid\":\"rsa-key\",\"typ\":\"JWT\"}") + "." +
+            Base64UrlEncoder.Encode("{\"sub\":\"user\",\"exp\":2147483647}") + ".";
+        await Assert.ThrowsAsync<DescopeException>(() => h.Validator.ValidateToken(unsigned));
+        Assert.Equal(1, h.Fetches);
+    }
+
+    [Fact]
+    public async Task FetchKeys_V3NotFound_FallsBackToV2()
+    {
+        var signer = new TestSigner("key");
+        var h = new Harness(signer) { V3 = () => new HttpResponseMessage(HttpStatusCode.NotFound) };
+
+        await h.Validator.ValidateToken(signer.Sign());
+        Assert.Equal(new[] { "/v3/keys/test_project_id", "/v2/keys/test_project_id" }, h.Paths);
+    }
+
+    [Fact]
+    public async Task FetchKeys_V3NotFoundThroughSdkPipeline_FallsBackToV2()
+    {
+        var signer = new TestSigner("key");
+        var paths = new ConcurrentQueue<string>();
+        var handler = CreateMockHttpHandler((request, _) =>
+        {
+            paths.Enqueue(request.RequestUri!.AbsolutePath);
+            return request.RequestUri.AbsolutePath.StartsWith("/v3/")
+                ? new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{\"errorCode\":\"E000404\",\"errorDescription\":\"Not found\"}") }
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(signer.JwksJson()) };
+        });
+        var httpClient = new HttpClient(new DescopeErrorResponseHandler { InnerHandler = handler.Object });
+        var validator = new JwtValidator("test_project_id", "https://api.descope.com", httpClient);
+
+        await validator.ValidateToken(signer.Sign());
+        Assert.Equal(new[] { "/v3/keys/test_project_id", "/v2/keys/test_project_id" }, paths);
+    }
+
+    [Theory]
+    [InlineData("<html><body>Not here</body></html>")]
+    [InlineData("{}")]
+    [InlineData("{\"keys\":\"none\"}")]
+    public async Task FetchKeys_V3ServesNoKeySet_FallsBackToV2(string body)
+    {
+        var signer = new TestSigner("key");
+        var h = new Harness(signer) { V3 = () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) } };
+
+        await h.Validator.ValidateToken(signer.Sign());
+        Assert.Equal(new[] { "/v3/keys/test_project_id", "/v2/keys/test_project_id" }, h.Paths);
+        Assert.False(h.Validator.HoldsMLDsaKey);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError, "")]
+    [InlineData(HttpStatusCode.OK, "{\"keys\":[]}")]
+    public async Task FetchKeys_V3ErrorOrEmptyKeys_DoesNotFallBack(HttpStatusCode status, string body)
+    {
+        var signer = new TestSigner("key");
+        var h = new Harness(signer);
+        await h.Validator.ValidateToken(signer.Sign());
+
+        h.V3 = () => new HttpResponseMessage(status) { Content = new StringContent(body) };
+        h.Now = h.Now.AddMinutes(6);
+
+        // The failed refresh keeps the cached keys and is not retried on v2
+        await h.Validator.ValidateToken(signer.Sign());
+        Assert.Equal(new[] { "/v3/keys/test_project_id", "/v3/keys/test_project_id" }, h.Paths);
+    }
+
+    [Fact]
+    public async Task HoldsMLDsaKey_FollowsTheCachedKeySet()
+    {
+        var rsaSigner = new TestSigner("rsa-key");
+        var mldsa = new MLDsaTestSigner("mldsa-key");
+        var h = new Harness(rsaSigner);
+
+        await h.Validator.ValidateToken(rsaSigner.Sign());
+        Assert.False(h.Validator.HoldsMLDsaKey);
+
+        h.Body = Jwks(rsaSigner.Jwk(), mldsa.Jwk());
+        h.Now = h.Now.AddMinutes(6);
+        await h.Validator.ValidateToken(rsaSigner.Sign());
+        Assert.True(h.Validator.HoldsMLDsaKey);
+
+        // A failed refresh keeps the cached set, and with it the ML-DSA key
+        h.Status = HttpStatusCode.ServiceUnavailable;
+        h.Now = h.Now.AddMinutes(6);
+        await h.Validator.ValidateToken(rsaSigner.Sign());
+        Assert.True(h.Validator.HoldsMLDsaKey);
+
+        h.Status = HttpStatusCode.OK;
+        h.Body = rsaSigner.JwksJson();
+        h.Now = h.Now.AddMinutes(6);
+        await h.Validator.ValidateToken(rsaSigner.Sign());
+        Assert.False(h.Validator.HoldsMLDsaKey);
     }
 }

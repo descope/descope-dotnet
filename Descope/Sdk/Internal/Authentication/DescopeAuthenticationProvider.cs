@@ -41,6 +41,12 @@ internal class DescopeAuthenticationProvider : IAuthenticationProvider
         _isManagementProvider = !string.IsNullOrWhiteSpace(managementKey);
     }
 
+    /// <summary>
+    /// When it returns true, requests send <c>x-descope-protocol-version: 2</c>, announcing that
+    /// this SDK verifies ML-DSA-44 session tokens.
+    /// </summary>
+    internal Func<bool>? SendProtocolVersion { get; set; }
+
     /// <inheritdoc/>
     public Task AuthenticateRequestAsync(RequestInformation request, Dictionary<string, object>? additionalAuthenticationContext = null, CancellationToken cancellationToken = default)
     {
@@ -96,6 +102,11 @@ internal class DescopeAuthenticationProvider : IAuthenticationProvider
             {
                 bearer = $"{bearer}:{_authManagementKey}";
             }
+        }
+
+        if (SendProtocolVersion?.Invoke() == true)
+        {
+            request.Headers.Add("x-descope-protocol-version", "2");
         }
 
         request.Headers.Add("Authorization", $"Bearer {bearer}");
