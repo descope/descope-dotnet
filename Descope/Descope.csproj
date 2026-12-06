@@ -4,7 +4,7 @@
     <TargetFrameworks>netstandard2.0;net6.0;net8.0;net9.0;net10.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.11.1</Version>
+    <Version>1.12.0</Version>
     <PackageId>Descope</PackageId>
     <Title>Descope .NET SDK</Title>
     <Description>The Descope SDK for .NET provides authentication and user management capabilities
@@ -37,6 +37,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0"/>
     <PackageReference Include="Microsoft.Kiota.Bundle" Version="1.22.2"/>
     <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1"/>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4"/>
