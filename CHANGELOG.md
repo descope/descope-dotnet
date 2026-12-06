@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.1](https://github.com/descope/descope-dotnet/compare/Descope-v1.13.0...Descope-v1.13.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* keep BouncyCastle.Cryptography off consumers' compile path ([#276](https://github.com/descope/descope-dotnet/issues/276)) ([fd367e4](https://github.com/descope/descope-dotnet/commit/fd367e4ffe11e2d30c56b9f2c6d0a9b1b704ae03))
+
 ## [1.13.0](https://github.com/descope/descope-dotnet/compare/Descope-v1.12.0...Descope-v1.13.0) (2026-12-06)
 
 
