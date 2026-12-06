@@ -7,6 +7,7 @@ public interface ITokenActions
 {
     /// <summary>
     /// Validates a session JWT locally using cached keys, loading keys if needed.
+    /// Only session tokens are accepted, refresh and other token kinds are rejected.
     /// </summary>
     /// <param name="sessionJwt">The session JWT to validate.</param>
     /// <returns>A validated Token object.</returns>

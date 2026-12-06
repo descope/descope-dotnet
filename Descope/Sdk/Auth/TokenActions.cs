@@ -26,7 +26,21 @@ internal class TokenActions : ITokenActions
             throw new DescopeException("Session JWT cannot be empty");
         }
 
-        return await _jwtValidator.ValidateToken(sessionJwt);
+        var token = await _jwtValidator.ValidateToken(sessionJwt);
+        EnsureSessionToken(token);
+        return token;
+    }
+
+    // Fail closed unless the claims belong to a session token (refresh and device tokens are rejected)
+    private static void EnsureSessionToken(Token token)
+    {
+        var claims = token.Claims;
+        if ((claims.TryGetValue("drn", out var drn) && "DS".Equals(drn)) ||
+            (claims.TryGetValue("token_type", out var tokenType) && "access_token".Equals(tokenType)))
+        {
+            return;
+        }
+        throw new DescopeException("Token is not a session token");
     }
 
     /// <inheritdoc/>
