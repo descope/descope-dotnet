@@ -24,6 +24,7 @@
         <PackageReference Include="FluentAssertions" Version="6.12.2" />
         <PackageReference Include="Microsoft.Kiota.Abstractions" Version="1.22.2" />
         <PackageReference Include="Microsoft.Kiota.Serialization.Json" Version="1.22.2" />
+        <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     </ItemGroup>
 
     <!-- net6.0 packages -->
