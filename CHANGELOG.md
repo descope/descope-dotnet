@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.13.0](https://github.com/descope/descope-dotnet/compare/Descope-v1.12.0...Descope-v1.13.0) (2026-12-06)
+
+
+### Features
+
+* **auth:** verify ML-DSA-44 session tokens ([#274](https://github.com/descope/descope-dotnet/issues/274)) ([ebbcb2a](https://github.com/descope/descope-dotnet/commit/ebbcb2af09d94e9413e83e994cfa470638a9be98))
+
+
+### Bug Fixes
+
+* **auth:** accept only session tokens in ValidateSession ([#272](https://github.com/descope/descope-dotnet/issues/272)) ([bfcadd8](https://github.com/descope/descope-dotnet/commit/bfcadd8c91790c3388badfffa4648d6e0d7d8c35))
+
 ## [1.12.0](https://github.com/descope/descope-dotnet/compare/Descope-v1.11.1...Descope-v1.12.0) (2026-12-03)
 
 
