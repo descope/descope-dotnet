@@ -101,8 +101,8 @@ namespace Descope.Test.Integration
                 var jwt = impersonateResponse?.Jwt;
                 Assert.NotNull(jwt);
 
-                // Validate the impersonation data
-                var token = await _descopeClient.Auth.ValidateSessionAsync(jwt!);
+                // Impersonate returns a refresh JWT, refresh it to get the impersonated session
+                var token = await _descopeClient.Auth.RefreshSessionAsync(jwt!);
                 Assert.Equal(userId2, token.Id);
                 Assert.Contains(userId1!, token.Claims["act"].ToString()!);
             }
