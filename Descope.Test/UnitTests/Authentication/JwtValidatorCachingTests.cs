@@ -406,10 +406,10 @@ public class JwtValidatorCachingTests
         public System.Text.Json.JsonElement Jwk() =>
             System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(JwksJson()).GetProperty("keys")[0];
 
-        public string Sign() => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        public string Sign(string algorithm = SecurityAlgorithms.RsaSha256) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Expires = DateTime.UtcNow.AddHours(1),
-            SigningCredentials = new SigningCredentials(new RsaSecurityKey(_rsa) { KeyId = Kid }, SecurityAlgorithms.RsaSha256)
+            SigningCredentials = new SigningCredentials(new RsaSecurityKey(_rsa) { KeyId = Kid }, algorithm)
         });
 
         // HS256 keyed with the bytes of this signer's RSA public key (algorithm confusion)
@@ -838,6 +838,30 @@ public class JwtValidatorCachingTests
             Base64UrlEncoder.Encode("{\"sub\":\"user\",\"exp\":2147483647}") + ".";
         await Assert.ThrowsAsync<DescopeException>(() => h.Validator.ValidateToken(unsigned));
         Assert.Equal(1, h.Fetches);
+    }
+
+    [Theory]
+    [InlineData(SecurityAlgorithms.RsaSha512)]
+    [InlineData(SecurityAlgorithms.RsaSsaPssSha256)]
+    public async Task ValidateToken_SameFamilyAlgDifferentFromKeyAlg_IsRejected(string tokenAlgorithm)
+    {
+        var rsaSigner = new TestSigner("rsa-key");
+        var h = new Harness(rsaSigner);
+        await h.Validator.ValidateToken(rsaSigner.Sign());
+
+        await Assert.ThrowsAsync<DescopeException>(() => h.Validator.ValidateToken(rsaSigner.Sign(tokenAlgorithm)));
+    }
+
+    [Fact]
+    public async Task ValidateToken_KeyWithoutAlg_IsNotUsed()
+    {
+        var rsaSigner = new TestSigner("rsa-key");
+        var jwkWithoutAlg = rsaSigner.Jwk().EnumerateObject()
+            .Where(property => property.Name != "alg")
+            .ToDictionary(property => property.Name, property => property.Value.GetString());
+        var h = new Harness(rsaSigner) { Body = Jwks(jwkWithoutAlg) };
+
+        await Assert.ThrowsAsync<DescopeException>(() => h.Validator.ValidateToken(rsaSigner.Sign()));
     }
 
     [Fact]
