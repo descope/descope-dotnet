@@ -47,8 +47,13 @@ internal class DescopeAuthenticationProvider : IAuthenticationProvider
     /// </summary>
     internal Func<bool>? SendProtocolVersion { get; set; }
 
+    /// <summary>
+    /// Source of the <c>x-descope-fga-license</c> header sent on FGA and authz management requests.
+    /// </summary>
+    internal Internal.FgaLicense? FgaLicense { get; set; }
+
     /// <inheritdoc/>
-    public Task AuthenticateRequestAsync(RequestInformation request, Dictionary<string, object>? additionalAuthenticationContext = null, CancellationToken cancellationToken = default)
+    public async Task AuthenticateRequestAsync(RequestInformation request, Dictionary<string, object>? additionalAuthenticationContext = null, CancellationToken cancellationToken = default)
     {
         if (request == null)
         {
@@ -111,6 +116,19 @@ internal class DescopeAuthenticationProvider : IAuthenticationProvider
 
         request.Headers.Add("Authorization", $"Bearer {bearer}");
 
-        return Task.CompletedTask;
+        if (_isManagementProvider && FgaLicense != null && IsFgaOrAuthzRequest(request))
+        {
+            var licenseType = await FgaLicense.GetAsync().ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(licenseType))
+            {
+                request.Headers.Add("x-descope-fga-license", licenseType!);
+            }
+        }
+    }
+
+    private static bool IsFgaOrAuthzRequest(RequestInformation request)
+    {
+        var template = request.UrlTemplate ?? string.Empty;
+        return template.Contains("/mgmt/fga/") || template.Contains("/mgmt/authz/");
     }
 }
