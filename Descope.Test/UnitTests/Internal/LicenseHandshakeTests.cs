@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using Descope.Internal;
 using Microsoft.Extensions.DependencyInjection;
@@ -42,21 +43,27 @@ public class LicenseHandshakeTests
     [Fact]
     public async Task Create_FetchesLicenseOnInit()
     {
-        var (listener, baseUrl) = StartListener();
-        using var _ = listener;
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
         var served = Task.Run(async () =>
         {
-            var context = await listener.GetContextAsync();
-            var body = Encoding.UTF8.GetBytes(BothLicenses);
-            await context.Response.OutputStream.WriteAsync(body, 0, body.Length);
-            context.Response.Close();
-            return context.Request.Url!.AbsolutePath;
+            using var connection = await listener.AcceptTcpClientAsync();
+            using var stream = connection.GetStream();
+            using var reader = new StreamReader(stream);
+            var requestLine = await reader.ReadLineAsync();
+            // Closing with unread headers could reset the connection before the client reads the response
+            while (!string.IsNullOrEmpty(await reader.ReadLineAsync())) { }
+            var response = $"HTTP/1.1 200 OK\r\nContent-Length: {BothLicenses.Length}\r\nConnection: close\r\n\r\n{BothLicenses}";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(response));
+            return requestLine;
         });
 
-        DescopeManagementClientFactory.Create(Options(baseUrl));
+        DescopeManagementClientFactory.Create(Options($"http://localhost:{((IPEndPoint)listener.LocalEndpoint).Port}"));
 
-        Assert.True(served.IsCompleted || await Task.WhenAny(served, Task.Delay(1000)) == served);
-        Assert.Equal(LicensePath, await served);
+        // Create returns only after the handshake, so the request was already served
+        Assert.Same(served, await Task.WhenAny(served, Task.Delay(1000)));
+        Assert.Equal($"GET {LicensePath} HTTP/1.1", await served);
+        listener.Stop();
     }
 
     [Theory]
@@ -143,18 +150,6 @@ public class LicenseHandshakeTests
 
     private static string? Header(RequestInformation request, string name) =>
         request.Headers.TryGetValue(name, out var values) ? string.Join(",", values) : null;
-
-    private static (HttpListener, string) StartListener()
-    {
-        var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        var url = $"http://localhost:{((IPEndPoint)probe.LocalEndpoint).Port}";
-        probe.Stop();
-        var listener = new HttpListener();
-        listener.Prefixes.Add(url + "/");
-        listener.Start();
-        return (listener, url);
-    }
 
     private sealed class StubHandler : HttpMessageHandler
     {
