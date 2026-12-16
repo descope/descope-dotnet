@@ -8,6 +8,9 @@ namespace Descope.Test.UnitTests.Factories;
 
 public class DescopeServiceCollectionExtensionsTests
 {
+    // Closed port: the license handshake on init fails fast instead of reaching the real API
+    private const string ClosedPortUrl = "http://localhost:1";
+
     [Fact]
     public void AddDescopeClient_WithoutHttpClientFactoryName_ShouldUseDefaultName()
     {
@@ -16,7 +19,8 @@ public class DescopeServiceCollectionExtensionsTests
         var options = new DescopeClientOptions
         {
             ProjectId = "test_project_id",
-            ManagementKey = "test_management_key"
+            ManagementKey = "test_management_key",
+            BaseUrl = ClosedPortUrl
         };
 
         // Act
@@ -40,6 +44,7 @@ public class DescopeServiceCollectionExtensionsTests
         {
             ProjectId = "test_project_id",
             ManagementKey = "test_management_key",
+            BaseUrl = ClosedPortUrl,
             HttpClientFactoryName = customName
         };
 
@@ -91,7 +96,8 @@ public class DescopeServiceCollectionExtensionsTests
         var options = new DescopeClientOptions
         {
             ProjectId = "test_project_id",
-            ManagementKey = "test_management_key"
+            ManagementKey = "test_management_key",
+            BaseUrl = ClosedPortUrl
         };
 
         // Act
@@ -112,6 +118,7 @@ public class DescopeServiceCollectionExtensionsTests
         {
             ProjectId = "test_project_id",
             ManagementKey = "test_management_key",
+            BaseUrl = ClosedPortUrl,
             HttpClientFactoryName = ""
         };
 
@@ -139,6 +146,7 @@ public class DescopeServiceCollectionExtensionsTests
         {
             ProjectId = "test_project_id",
             ManagementKey = "test_management_key",
+            BaseUrl = ClosedPortUrl,
             HttpClientFactoryName = "   "
         };
 
@@ -265,7 +273,7 @@ public class DescopeServiceCollectionExtensionsTests
     }
 
     // Primary handler stub: counts calls to the keys endpoint and returns a static JWKS payload.
-    // Other requests get an empty object, and their protocol version header is recorded.
+    // Other requests get an empty object, and their protocol version header is recorded, except the license handshake.
     private sealed class CountingJwksHandler : HttpMessageHandler
     {
         // Valid RSA modulus (base64url) so key import in JwtValidator.FetchKeys succeeds.
@@ -293,7 +301,7 @@ public class DescopeServiceCollectionExtensionsTests
                 _onKeysFetch();
                 json = _jwks;
             }
-            else
+            else if (!request.RequestUri.AbsolutePath.EndsWith("/mgmt/license"))
             {
                 _protocolVersions?.Enqueue(request.Headers.TryGetValues("x-descope-protocol-version", out var values) ? string.Join(",", values) : null);
             }

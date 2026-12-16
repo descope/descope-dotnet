@@ -48,12 +48,17 @@ internal class DescopeAuthenticationProvider : IAuthenticationProvider
     internal Func<bool>? SendProtocolVersion { get; set; }
 
     /// <summary>
-    /// Source of the <c>x-descope-fga-license</c> header sent on FGA and authz management requests.
+    /// Sent as <c>x-descope-license</c> on every management request when set.
     /// </summary>
-    internal Internal.FgaLicense? FgaLicense { get; set; }
+    internal string? RateLimitTier { get; set; }
+
+    /// <summary>
+    /// Sent as <c>x-descope-fga-license</c> on FGA and authz management requests when set.
+    /// </summary>
+    internal string? FgaLicenseType { get; set; }
 
     /// <inheritdoc/>
-    public async Task AuthenticateRequestAsync(RequestInformation request, Dictionary<string, object>? additionalAuthenticationContext = null, CancellationToken cancellationToken = default)
+    public Task AuthenticateRequestAsync(RequestInformation request, Dictionary<string, object>? additionalAuthenticationContext = null, CancellationToken cancellationToken = default)
     {
         if (request == null)
         {
@@ -116,14 +121,17 @@ internal class DescopeAuthenticationProvider : IAuthenticationProvider
 
         request.Headers.Add("Authorization", $"Bearer {bearer}");
 
-        if (_isManagementProvider && FgaLicense != null && IsFgaOrAuthzRequest(request))
+        if (!string.IsNullOrEmpty(RateLimitTier))
         {
-            var licenseType = await FgaLicense.GetAsync().ConfigureAwait(false);
-            if (!string.IsNullOrEmpty(licenseType))
-            {
-                request.Headers.Add("x-descope-fga-license", licenseType!);
-            }
+            request.Headers.Add("x-descope-license", RateLimitTier!);
         }
+
+        if (!string.IsNullOrEmpty(FgaLicenseType) && IsFgaOrAuthzRequest(request))
+        {
+            request.Headers.Add("x-descope-fga-license", FgaLicenseType!);
+        }
+
+        return Task.CompletedTask;
     }
 
     private static bool IsFgaOrAuthzRequest(RequestInformation request)

@@ -6,6 +6,9 @@ namespace Descope.Test.UnitTests.Factories;
 
 public class DescopeClientFactoryTests
 {
+    // Closed port: the license handshake on init fails fast instead of reaching the real API
+    private const string ClosedPortUrl = "http://localhost:1";
+
     [Fact]
     public void Create()
     {
@@ -13,7 +16,8 @@ public class DescopeClientFactoryTests
         var options = new DescopeClientOptions
         {
             ProjectId = "test_project_id",
-            ManagementKey = "test_management_key"
+            ManagementKey = "test_management_key",
+            BaseUrl = ClosedPortUrl
         };
 
         // Act

@@ -112,10 +112,7 @@ public static class DescopeServiceCollectionExtensions
             Func<bool> holdsMLDsaKey = () => client.Auth.HoldsMLDsaKey;
             mgmtAuthProvider.SendProtocolVersion = holdsMLDsaKey;
             authAuthProvider.SendProtocolVersion = holdsMLDsaKey;
-            if (!string.IsNullOrWhiteSpace(options.ManagementKey))
-            {
-                mgmtAuthProvider.FgaLicense = new Internal.FgaLicense(mgmtHttpClient, options.BaseUrl!, options.ProjectId, options.ManagementKey!, logger);
-            }
+            Internal.LicenseHandshake.Run(mgmtHttpClient, options, mgmtAuthProvider, logger);
             return client;
         });
 
