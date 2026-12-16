@@ -64,6 +64,7 @@ public static class DescopeManagementClientFactory
         Func<bool> holdsMLDsaKey = () => client.Auth.HoldsMLDsaKey;
         mgmtAuthProvider.SendProtocolVersion = holdsMLDsaKey;
         authAuthProvider.SendProtocolVersion = holdsMLDsaKey;
+        Internal.LicenseHandshake.Run(mgmtHttpClient, options, mgmtAuthProvider);
         return client;
     }
 
