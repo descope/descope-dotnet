@@ -58,6 +58,8 @@ var client = DescopeManagementClientFactory.Create(new DescopeClientOptions
 });
 ```
 
+> **Note:** Create the client once and reuse it. With a management key, every `Create` call makes a network request to Descope.
+
 ## Usage Examples
 
 ### Authentication API Call
