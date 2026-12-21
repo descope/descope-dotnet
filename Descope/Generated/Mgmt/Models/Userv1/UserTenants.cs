@@ -30,6 +30,14 @@ namespace Descope.Mgmt.Models.Userv1
 #else
         public List<string> RoleNames { get; set; }
 #endif
+        /// <summary>status - the user&apos;s status in this tenant: &quot;disabled&quot; when the user is disabled in it, empty otherwise</summary>
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
+#nullable enable
+        public string? Status { get; set; }
+#nullable restore
+#else
+        public string Status { get; set; }
+#endif
         /// <summary>The tenantId property</summary>
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
 #nullable enable
@@ -73,6 +81,7 @@ namespace Descope.Mgmt.Models.Userv1
             {
                 { "permissions", n => { Permissions = n.GetCollectionOfPrimitiveValues<string>()?.AsList(); } },
                 { "roleNames", n => { RoleNames = n.GetCollectionOfPrimitiveValues<string>()?.AsList(); } },
+                { "status", n => { Status = n.GetStringValue(); } },
                 { "tenantId", n => { TenantId = n.GetStringValue(); } },
                 { "tenantName", n => { TenantName = n.GetStringValue(); } },
             };
@@ -86,6 +95,7 @@ namespace Descope.Mgmt.Models.Userv1
             _ = writer ?? throw new ArgumentNullException(nameof(writer));
             writer.WriteCollectionOfPrimitiveValues<string>("permissions", Permissions);
             writer.WriteCollectionOfPrimitiveValues<string>("roleNames", RoleNames);
+            writer.WriteStringValue("status", Status);
             writer.WriteStringValue("tenantId", TenantId);
             writer.WriteStringValue("tenantName", TenantName);
             writer.WriteAdditionalData(AdditionalData);
