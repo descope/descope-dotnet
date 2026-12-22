@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.14.0](https://github.com/descope/descope-dotnet/compare/Descope-v1.13.1...Descope-v1.14.0) (2026-12-22)
+
+
+### Features
+
+* **license:** send rate limit tier and FGA license headers ([#278](https://github.com/descope/descope-dotnet/issues/278)) ([a0ac98a](https://github.com/descope/descope-dotnet/commit/a0ac98a470db3b4c84422a2b1b62fa2e938d6222))
+* **mgmt:** expose user's per-tenant status in user tenant associations ([#280](https://github.com/descope/descope-dotnet/issues/280)) ([8d1d21f](https://github.com/descope/descope-dotnet/commit/8d1d21fbaac132f8c36be9e0ec325a8ccbd731eb))
+
 ## [1.13.1](https://github.com/descope/descope-dotnet/compare/Descope-v1.13.0...Descope-v1.13.1) (2026-12-06)
 
 
