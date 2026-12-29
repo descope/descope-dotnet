@@ -76,6 +76,8 @@ namespace Descope.Mgmt.Models.Managementv1
 #else
         public List<global::Descope.Mgmt.Models.Managementv1.AssociatedTenantAK> KeyTenants { get; set; }
 #endif
+        /// <summary>Last time the key was used, in unix seconds, up to about 15 minutes behind. 0 when no use was recorded: the key was never used, or was last used before last used times were tracked.</summary>
+        public int? LastUsedTime { get; set; }
         /// <summary>The name property</summary>
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_1_OR_GREATER
 #nullable enable
@@ -143,6 +145,7 @@ namespace Descope.Mgmt.Models.Managementv1
                 { "expireTime", n => { ExpireTime = n.GetIntValue(); } },
                 { "id", n => { Id = n.GetStringValue(); } },
                 { "keyTenants", n => { KeyTenants = n.GetCollectionOfObjectValues<global::Descope.Mgmt.Models.Managementv1.AssociatedTenantAK>(global::Descope.Mgmt.Models.Managementv1.AssociatedTenantAK.CreateFromDiscriminatorValue)?.AsList(); } },
+                { "lastUsedTime", n => { LastUsedTime = n.GetIntValue(); } },
                 { "name", n => { Name = n.GetStringValue(); } },
                 { "permittedIps", n => { PermittedIps = n.GetCollectionOfPrimitiveValues<string>()?.AsList(); } },
                 { "roleNames", n => { RoleNames = n.GetCollectionOfPrimitiveValues<string>()?.AsList(); } },
@@ -166,6 +169,7 @@ namespace Descope.Mgmt.Models.Managementv1
             writer.WriteIntValue("expireTime", ExpireTime);
             writer.WriteStringValue("id", Id);
             writer.WriteCollectionOfObjectValues<global::Descope.Mgmt.Models.Managementv1.AssociatedTenantAK>("keyTenants", KeyTenants);
+            writer.WriteIntValue("lastUsedTime", LastUsedTime);
             writer.WriteStringValue("name", Name);
             writer.WriteCollectionOfPrimitiveValues<string>("permittedIps", PermittedIps);
             writer.WriteCollectionOfPrimitiveValues<string>("roleNames", RoleNames);
